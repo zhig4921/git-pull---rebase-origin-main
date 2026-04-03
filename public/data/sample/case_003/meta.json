@@ -1,0 +1,42 @@
+{
+  "_comment": "全口 completed 点云元信息",
+  "case_id": "case_003",
+  "name": "Sample Case 003",
+  "type": "completed_full_mouth",
+  "completed_file": "/data/sample/case_003/completed.ply",
+  "description": "Full-mouth completed point cloud (copied demo case 003)",
+  "source": "sample",
+  "point_count": 0,
+  "teeth": [
+    {
+      "tooth_id": "T11",
+      "name": "Tooth 11",
+      "region_indices": [],
+      "status": "placeholder"
+    },
+    {
+      "tooth_id": "T12",
+      "name": "Tooth 12",
+      "region_indices": [],
+      "status": "placeholder"
+    },
+    {
+      "tooth_id": "T21",
+      "name": "Tooth 21",
+      "region_indices": [],
+      "status": "placeholder"
+    }
+  ],
+  "feedback": {
+    "plausibility_score": null,
+    "coverage_score": null,
+    "risk_summary": "No feedback yet."
+  },
+  "history": [
+    {
+      "at": "2026-04-01T00:00:00Z",
+      "action": "created",
+      "note": "sample data case_003"
+    }
+  ]
+}

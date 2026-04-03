@@ -1,0 +1,26 @@
+{
+  "_comment": "案例索引列表",
+  "cases": [
+    {
+      "case_id": "case_001",
+      "name": "Sample Case 001",
+      "meta_file": "/data/sample/case_001/meta.json",
+      "updated_at": "2026-04-01T00:00:00Z",
+      "status": "active"
+    },
+    {
+      "case_id": "case_002",
+      "name": "Sample Case 002",
+      "meta_file": "/data/sample/case_002/meta.json",
+      "updated_at": "2026-04-01T00:00:00Z",
+      "status": "active"
+    },
+    {
+      "case_id": "case_003",
+      "name": "Sample Case 003",
+      "meta_file": "/data/sample/case_003/meta.json",
+      "updated_at": "2026-04-01T00:00:00Z",
+      "status": "active"
+    }
+  ]
+}

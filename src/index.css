@@ -1,0 +1,186 @@
+/* 全局基础样式 */
+:root {
+  font-family: system-ui, 'Segoe UI', Arial, sans-serif;
+  color: #1f2937;
+  background-color: #f3f4f6;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+#root {
+  height: 100vh;
+  min-height: 100vh;
+}
+
+.workspace {
+  display: flex;
+  height: 100vh;
+  min-height: 100vh;
+  background: #f3f4f6;
+  overflow: hidden;
+}
+
+.workspace__panel {
+  width: 240px;
+  padding: 16px;
+  background: #ffffff;
+  border-right: 1px solid #e5e7eb;
+  min-height: 0;
+  overflow: auto;
+}
+
+.workspace__panel--right {
+  border-right: none;
+  border-left: 1px solid #e5e7eb;
+}
+
+.workspace__main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100vh;
+  padding: 16px;
+  background: #f9fafb;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workspace h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Main View：当前选中牙位占位摘要（与 3D 联动预留，非真实高亮） */
+.main-view__tooth-summary {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 13px;
+  color: #1f2937;
+}
+
+.main-view__tooth-summary-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: #374151;
+}
+
+.main-view__tooth-summary-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.main-view__tooth-summary-row span:first-child {
+  color: #6b7280;
+}
+
+.main-view__tooth-summary-muted {
+  margin: 0;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.main-view__tooth-summary-note {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid #f3f4f6;
+  font-size: 11px;
+  color: #9ca3af;
+  line-height: 1.4;
+}
+
+.main-view__interaction-summary {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 13px;
+  color: #1f2937;
+}
+
+.control-group {
+  margin-top: 10px;
+}
+
+.control-group__title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.control-group__options {
+  display: grid;
+  gap: 6px;
+}
+
+.control-group__options button {
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #111827;
+  cursor: pointer;
+}
+
+.control-group__options button.is-active {
+  background: #e0f2fe;
+}
+
+.panel-section {
+  padding-top: 12px;
+}
+
+.panel-section:first-of-type {
+  padding-top: 0;
+}
+
+.panel-section + .panel-section {
+  border-top: 1px solid #e5e7eb;
+  margin-top: 12px;
+}
+
+.panel-section h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.panel-section p {
+  margin: 0 0 6px;
+}
+
+.point-cloud-viewer {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #e5e7eb;
+}
+
+.point-cloud-viewer canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
