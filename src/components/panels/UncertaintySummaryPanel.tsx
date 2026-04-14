@@ -5,6 +5,9 @@ type UncertaintySummaryPanelProps = {
   maxUncertainty: number | null
   meanUncertainty: number | null
   currentColorMode: string
+  threshold: number
+  highRiskPointCount: number | null
+  highRiskRatio: number | null
   loading?: boolean
   error?: string | null
 }
@@ -20,6 +23,9 @@ function UncertaintySummaryPanel({
   maxUncertainty,
   meanUncertainty,
   currentColorMode,
+  threshold,
+  highRiskPointCount,
+  highRiskRatio,
   loading,
   error,
 }: UncertaintySummaryPanelProps) {
@@ -49,9 +55,16 @@ function UncertaintySummaryPanel({
       <p>Max uncertainty: {hasUncertainty ? formatNumber(maxUncertainty) : '-'}</p>
       <p>Mean uncertainty: {hasUncertainty ? formatNumber(meanUncertainty) : '-'}</p>
       <p>Current color mode: {currentColorMode}</p>
+      <p>Current threshold: {threshold.toFixed(2)}</p>
+      <p>High-risk point count: {hasUncertainty ? highRiskPointCount ?? '-' : '-'}</p>
+      <p>
+        High-risk ratio:{' '}
+        {hasUncertainty && highRiskRatio !== null
+          ? `${(highRiskRatio * 100).toFixed(2)}%`
+          : '-'}
+      </p>
     </section>
   )
 }
 
 export default UncertaintySummaryPanel
-

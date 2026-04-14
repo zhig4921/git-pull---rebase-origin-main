@@ -1,9 +1,11 @@
 // 点云视图组件
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import type { ThreeEvent } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import type { Camera } from 'three'
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { SpatialAnchor, InteractionMode } from '../../types/interaction'
 
 // 是否启用诊断模式：冻结相机与渲染节奏，便于排查问题
 const DIAGNOSTIC_MODE = true
@@ -42,6 +44,10 @@ type PointCloudViewerProps = {
   count: number
   uncertainty?: Float32Array
   colorMode?: 'geometry' | 'uncertainty'
+  threshold?: number
+  interactionMode?: InteractionMode
+  selectedAnchor?: SpatialAnchor | null
+  onAnchorPick?: (anchor: SpatialAnchor) => void
   onBounds?: (bounds: PointCloudBounds) => void
   caseId?: string
   totalCasesCount?: number
@@ -110,6 +116,10 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
   count,
   uncertainty,
   colorMode = 'geometry',
+  threshold = 0.7,
+  interactionMode = 'click',
+  selectedAnchor = null,
+  onAnchorPick,
   onBounds,
   caseId,
   totalCasesCount,
@@ -265,14 +275,18 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
     }
   }, [count, effectiveColorMode, uncertainty])
 
-  const perPointColors = useMemo(() => {
+  const uncertaintyRenderData = useMemo(() => {
     if (effectiveColorMode !== 'uncertainty' || !uncertainty || !uncertaintyStats) {
       return null
     }
 
     const { clipMin, clipMax } = uncertaintyStats
     const denom = clipMax - clipMin
-    const colors = new Float32Array(positionsCount * 3)
+    const allColors = new Float32Array(positionsCount * 3)
+    const highPositions: number[] = []
+    const highColors: number[] = []
+    const lowPositions: number[] = []
+    const lowColors: number[] = []
 
     const lerp = (a: number, b: number, t: number) => a + (b - a) * t
     const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
@@ -316,39 +330,92 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
       // t2 = Math.pow(t, 0.85)
       const t2 = Math.pow(clamp01(t), 0.85)
       const c = sampleColor(t2)
-
       const base = i * 3
-      colors[base] = c.r
-      colors[base + 1] = c.g
-      colors[base + 2] = c.b
+      const x = centeredPositions[base]
+      const y = centeredPositions[base + 1]
+      const z = centeredPositions[base + 2]
+
+      allColors[base] = c.r
+      allColors[base + 1] = c.g
+      allColors[base + 2] = c.b
+
+      if (t2 >= threshold) {
+        highPositions.push(x, y, z)
+        highColors.push(c.r, c.g, c.b)
+      } else {
+        const fadeMix = 0.45
+        lowPositions.push(x, y, z)
+        lowColors.push(
+          lerp(c.r, 1, fadeMix),
+          lerp(c.g, 1, fadeMix),
+          lerp(c.b, 1, fadeMix),
+        )
+      }
     }
 
-    return colors
-  }, [count, effectiveColorMode, positionsCount, uncertainty, uncertaintyStats])
+    return {
+      allColors,
+      highPositions: new Float32Array(highPositions),
+      highColors: new Float32Array(highColors),
+      lowPositions: new Float32Array(lowPositions),
+      lowColors: new Float32Array(lowColors),
+      highCount: Math.floor(highPositions.length / 3),
+      lowCount: Math.floor(lowPositions.length / 3),
+    }
+  }, [
+    centeredPositions,
+    count,
+    effectiveColorMode,
+    positionsCount,
+    threshold,
+    uncertainty,
+    uncertaintyStats,
+  ])
 
   // In `frameloop="demand"` mode, ensure we draw at least one frame after switching
   // color mode or re-generating per-point colors, otherwise the canvas can appear
   // "stuck" on the previous render.
   useEffect(() => {
     invalidateRef.current?.()
-  }, [effectiveColorMode, perPointColors])
+  }, [effectiveColorMode, uncertaintyRenderData])
 
-  const pointAppearance = useMemo(() => {
-    if (effectiveColorMode === 'uncertainty') {
-      return {
-        size: 2.2,
-        color: '#ffffff',
-        transparent: true,
-        opacity: 0.88,
-      }
-    }
+  const geometryPointAppearance = useMemo(() => {
     return {
       size: 2.2,
       color: '#7dd3fc',
       transparent: false,
       opacity: 1,
     }
+  }, [])
+
+  const uncertaintyPointAppearance = useMemo(() => {
+    if (effectiveColorMode === 'uncertainty') {
+      return {
+        highRiskSize: 2.6,
+        highRiskOpacity: 0.96,
+        lowRiskSize: 2.2,
+        lowRiskOpacity: 0.45,
+      }
+    }
+    return {
+      highRiskSize: 2.6,
+      highRiskOpacity: 0.96,
+      lowRiskSize: 2.2,
+      lowRiskOpacity: 0.45,
+    }
   }, [effectiveColorMode])
+
+  const pointAppearance = useMemo(() => {
+    if (effectiveColorMode === 'uncertainty') {
+      return {
+        size: uncertaintyPointAppearance.highRiskSize,
+        color: '#ffffff',
+        transparent: true,
+        opacity: uncertaintyPointAppearance.highRiskOpacity,
+      }
+    }
+    return geometryPointAppearance
+  }, [effectiveColorMode, geometryPointAppearance, uncertaintyPointAppearance])
 
   const backgroundColor = useMemo(() => {
     if (effectiveColorMode === 'uncertainty') {
@@ -358,7 +425,7 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
   }, [effectiveColorMode])
 
   const vertexColorsEnabled =
-    effectiveColorMode === 'uncertainty' && Boolean(perPointColors)
+    effectiveColorMode === 'uncertainty' && Boolean(uncertaintyRenderData)
 
   const axisSize = bounds.maxDimension * 0.6
   const stableCameraDistanceRef = useRef<number | null>(null)
@@ -423,6 +490,39 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
     invalidateRef.current = invalidate
   }, [])
 
+  const handlePickPoint = useCallback(
+    (event: ThreeEvent<MouseEvent>) => {
+      if (interactionMode !== 'click' || !onAnchorPick) {
+        return
+      }
+      const pickedIndex = event.index
+      if (typeof pickedIndex !== 'number' || pickedIndex < 0 || pickedIndex >= positionsCount) {
+        return
+      }
+
+      const base = pickedIndex * 3
+      const worldPoint: [number, number, number] = [
+        basePositions[base],
+        basePositions[base + 1],
+        basePositions[base + 2],
+      ]
+      const pointUncertainty = uncertainty?.[pickedIndex]
+      const uncertaintyAtPoint = Number.isFinite(pointUncertainty)
+        ? pointUncertainty
+        : undefined
+
+      onAnchorPick({
+        worldPoint,
+        nearestPointIndex: pickedIndex,
+        uncertaintyAtPoint,
+        radius: 1.5,
+      })
+      event.stopPropagation()
+      invalidateRef.current?.()
+    },
+    [basePositions, interactionMode, onAnchorPick, positionsCount, uncertainty],
+  )
+
   const applyView = (position: readonly [number, number, number]) => {
     const camera = cameraRef.current
     if (!camera) {
@@ -450,6 +550,69 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
       ref.current = api
     }
   }, [autoCameraPosition, cameraPosition, ref])
+
+  const selectedPointPosition = useMemo(() => {
+    if (!selectedAnchor) {
+      return null
+    }
+
+    const idx = selectedAnchor.nearestPointIndex
+    if (typeof idx === 'number' && idx >= 0 && idx < positionsCount) {
+      const base = idx * 3
+      return new Float32Array([
+        centeredPositions[base],
+        centeredPositions[base + 1],
+        centeredPositions[base + 2],
+      ])
+    }
+
+    const worldPoint = selectedAnchor.worldPoint
+    if (!worldPoint) {
+      return null
+    }
+    return new Float32Array([
+      worldPoint[0] - bounds.center.x,
+      worldPoint[1] - bounds.center.y,
+      worldPoint[2] - bounds.center.z,
+    ])
+  }, [bounds.center.x, bounds.center.y, bounds.center.z, centeredPositions, positionsCount, selectedAnchor])
+
+  const radiusHighlightedPositions = useMemo(() => {
+    if (!selectedAnchor?.worldPoint || positionsCount <= 0) {
+      return null
+    }
+
+    const radius =
+      typeof selectedAnchor.radius === 'number' && Number.isFinite(selectedAnchor.radius)
+        ? selectedAnchor.radius
+        : 1.5
+    if (radius <= 0) {
+      return null
+    }
+
+    const [cx, cy, cz] = selectedAnchor.worldPoint
+    const radiusSquared = radius * radius
+    const highlighted: number[] = []
+
+    for (let i = 0; i < positionsCount; i += 1) {
+      const base = i * 3
+      const x = basePositions[base]
+      const y = basePositions[base + 1]
+      const z = basePositions[base + 2]
+      const dx = x - cx
+      const dy = y - cy
+      const dz = z - cz
+      if (dx * dx + dy * dy + dz * dz <= radiusSquared) {
+        highlighted.push(
+          centeredPositions[base],
+          centeredPositions[base + 1],
+          centeredPositions[base + 2],
+        )
+      }
+    }
+
+    return new Float32Array(highlighted)
+  }, [basePositions, centeredPositions, positionsCount, selectedAnchor])
 
   useEffect(() => {
     const viewerElement = viewerRef.current
@@ -556,14 +719,32 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
     { label: 'Point transparent', value: pointAppearance.transparent ? 'Yes' : 'No' },
     { label: 'Point opacity', value: pointAppearance.opacity },
     { label: 'Material vertexColors', value: vertexColorsEnabled ? 'On' : 'Off' },
+    { label: 'Interaction mode', value: interactionMode },
+    { label: 'Anchor selected', value: selectedAnchor ? 'Yes' : 'No' },
+    { label: 'Selected index', value: selectedAnchor?.nearestPointIndex ?? '-' },
+    { label: 'Selected radius', value: selectedAnchor?.radius?.toFixed(1) ?? '-' },
+    {
+      label: 'Radius highlighted count',
+      value: radiusHighlightedPositions
+        ? Math.floor(radiusHighlightedPositions.length / 3)
+        : 0,
+    },
+    { label: 'Threshold', value: threshold.toFixed(2) },
     { label: 'Has uncertainty array', value: uncertainty ? 'Yes' : 'No' },
     { label: 'Uncertainty length', value: uncertainty?.length ?? 0 },
-    { label: 'Has per-point colors', value: perPointColors ? 'Yes' : 'No' },
-    { label: 'Color attribute length', value: perPointColors?.length ?? 0 },
+    {
+      label: 'Has per-point colors',
+      value: uncertaintyRenderData?.allColors ? 'Yes' : 'No',
+    },
+    { label: 'Color attribute length', value: uncertaintyRenderData?.allColors.length ?? 0 },
     {
       label: 'Color attribute count',
-      value: perPointColors ? Math.floor(perPointColors.length / 3) : 0,
+      value: uncertaintyRenderData?.allColors
+        ? Math.floor(uncertaintyRenderData.allColors.length / 3)
+        : 0,
     },
+    { label: 'High-risk points', value: uncertaintyRenderData?.highCount ?? 0 },
+    { label: 'Low-risk points', value: uncertaintyRenderData?.lowCount ?? 0 },
     {
       label: 'Uncertainty clip',
       value: uncertaintyStats
@@ -572,8 +753,8 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
     },
     {
       label: 'Color[0]',
-      value: perPointColors
-        ? `${perPointColors[0].toFixed(3)}, ${perPointColors[1].toFixed(3)}, ${perPointColors[2].toFixed(3)}`
+      value: uncertaintyRenderData?.allColors
+        ? `${uncertaintyRenderData.allColors[0].toFixed(3)}, ${uncertaintyRenderData.allColors[1].toFixed(3)}, ${uncertaintyRenderData.allColors[2].toFixed(3)}`
         : '-',
     },
   ]
@@ -594,28 +775,128 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
         <CameraStateTracker onChange={handleCameraChange} controlsRef={controlsRef} />
         <color attach="background" args={[backgroundColor]} />
         <axesHelper args={[axisSize]} />
-        <points>
+        <points onClick={handlePickPoint}>
           <bufferGeometry>
             <bufferAttribute
               attach="attributes-position"
               args={[centeredPositions, 3]}
             />
-            {effectiveColorMode === 'uncertainty' && perPointColors && (
-              <bufferAttribute attach="attributes-color" args={[perPointColors, 3]} />
-            )}
           </bufferGeometry>
           <pointsMaterial
-            // `vertexColors` toggling needs a shader recompile; remounting prevents a stale
-            // shader that can make geometry mode appear black after switching modes.
-            key={vertexColorsEnabled ? 'vertexColors' : 'solidColor'}
-            size={pointAppearance.size}
+            key="pickLayer"
+            size={6}
             sizeAttenuation={false}
-            color={pointAppearance.color}
-            vertexColors={vertexColorsEnabled}
-            transparent={pointAppearance.transparent}
-            opacity={pointAppearance.opacity}
+            color="#ffffff"
+            transparent
+            opacity={0}
+            depthWrite={false}
           />
         </points>
+        {effectiveColorMode === 'uncertainty' && uncertaintyRenderData ? (
+          <>
+            <points>
+              <bufferGeometry>
+                <bufferAttribute
+                  attach="attributes-position"
+                  args={[uncertaintyRenderData.lowPositions, 3]}
+                />
+                <bufferAttribute
+                  attach="attributes-color"
+                  args={[uncertaintyRenderData.lowColors, 3]}
+                />
+              </bufferGeometry>
+              <pointsMaterial
+                key="lowRisk"
+                size={uncertaintyPointAppearance.lowRiskSize}
+                sizeAttenuation={false}
+                color="#ffffff"
+                vertexColors
+                transparent
+                opacity={uncertaintyPointAppearance.lowRiskOpacity}
+                depthWrite={false}
+              />
+            </points>
+            <points>
+              <bufferGeometry>
+                <bufferAttribute
+                  attach="attributes-position"
+                  args={[uncertaintyRenderData.highPositions, 3]}
+                />
+                <bufferAttribute
+                  attach="attributes-color"
+                  args={[uncertaintyRenderData.highColors, 3]}
+                />
+              </bufferGeometry>
+              <pointsMaterial
+                key="highRisk"
+                size={uncertaintyPointAppearance.highRiskSize}
+                sizeAttenuation={false}
+                color="#ffffff"
+                vertexColors
+                transparent
+                opacity={uncertaintyPointAppearance.highRiskOpacity}
+                depthWrite={false}
+              />
+            </points>
+          </>
+        ) : (
+          <points>
+            <bufferGeometry>
+              <bufferAttribute
+                attach="attributes-position"
+                args={[centeredPositions, 3]}
+              />
+            </bufferGeometry>
+            <pointsMaterial
+              key={vertexColorsEnabled ? 'vertexColors' : 'solidColor'}
+              size={pointAppearance.size}
+              sizeAttenuation={false}
+              color={pointAppearance.color}
+              vertexColors={false}
+              transparent={pointAppearance.transparent}
+              opacity={pointAppearance.opacity}
+            />
+          </points>
+        )}
+        {selectedPointPosition && (
+          <points>
+            <bufferGeometry>
+              <bufferAttribute
+                attach="attributes-position"
+                args={[radiusHighlightedPositions ?? new Float32Array(), 3]}
+              />
+            </bufferGeometry>
+            <pointsMaterial
+              key="radiusHighlightedPoints"
+              size={3}
+              sizeAttenuation={false}
+              color="#ffffff"
+              transparent
+              opacity={0.72}
+              depthWrite={false}
+            />
+          </points>
+        )}
+        {selectedPointPosition && (
+          <points>
+            <bufferGeometry>
+              <bufferAttribute
+                attach="attributes-position"
+                args={[selectedPointPosition, 3]}
+              />
+            </bufferGeometry>
+            <pointsMaterial
+              key="selectedPoint"
+              size={4}
+              sizeAttenuation={false}
+              color="#ffffff"
+              transparent={false}
+              opacity={1}
+              depthWrite={false}
+              depthTest={false}
+            />
+          </points>
+        )}
         {ENABLE_CONTROLS && (
           <OrbitControls
             ref={controlsRef}

@@ -22,6 +22,7 @@ import type {
   SemanticMode,
   InteractionRecord,
   PendingInteraction,
+  SpatialAnchor,
 } from '../../types/interaction'
 import { loadCases } from '../../services/loadCases'
 import { loadCaseMeta } from '../../services/loadCaseMeta'
@@ -55,6 +56,7 @@ function WorkspacePage() {
 
   // Display Controls（当前阶段仅做 UI 收口，不驱动 heatmap）
   const [colorMode, setColorMode] = useState<'geometry' | 'uncertainty'>('geometry')
+  const [threshold, setThreshold] = useState<number>(0.7)
 
   // 当前结果版本标识（当前阶段固定为 "v1"，未来由后端每轮 refinement 更新）
   const [resultVersion] = useState<string>('v1')
@@ -78,6 +80,7 @@ function WorkspacePage() {
     workspaceHeight: 0,
     mainHeight: 0,
   })
+  const [submitMessage, setSubmitMessage] = useState<string | null>(null)
   console.count('WorkspacePage render')
 
   useEffect(() => {
@@ -178,14 +181,67 @@ function WorkspacePage() {
   }, [hasUncertainty, colorMode])
 
   const currentColorModeLabel = useMemo(() => colorMode, [colorMode])
+  const highRiskStats = useMemo(() => {
+    const uncertainty = pointCloud?.uncertainty
+    const totalPointCount = pointCloud?.count ?? 0
+    if (!uncertainty || totalPointCount <= 0) {
+      return { count: null as number | null, ratio: null as number | null }
+    }
+
+    const values: number[] = []
+    for (let i = 0; i < totalPointCount; i += 1) {
+      const value = uncertainty[i]
+      if (Number.isFinite(value)) {
+        values.push(value)
+      }
+    }
+
+    if (values.length === 0) {
+      return { count: 0, ratio: 0 }
+    }
+
+    values.sort((a, b) => a - b)
+    const percentile = (p: number) => {
+      const idx = Math.min(
+        values.length - 1,
+        Math.max(0, Math.floor((values.length - 1) * p)),
+      )
+      return values[idx]
+    }
+
+    const p05 = percentile(0.05)
+    const p95 = percentile(0.95)
+    const clipMin = Number.isFinite(p05) ? p05 : values[0]
+    const clipMax = Number.isFinite(p95) ? p95 : values[values.length - 1]
+    const denom = clipMax - clipMin
+    const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+
+    let highRiskCount = 0
+    for (let i = 0; i < totalPointCount; i += 1) {
+      const value = uncertainty[i]
+      const t =
+        denom > 1e-12 && Number.isFinite(value) ? (value - clipMin) / denom : 0
+      const t2 = Math.pow(clamp01(t), 0.85)
+      if (t2 >= threshold) {
+        highRiskCount += 1
+      }
+    }
+
+    return {
+      count: highRiskCount,
+      ratio: totalPointCount > 0 ? highRiskCount / totalPointCount : 0,
+    }
+  }, [pointCloud?.count, pointCloud?.uncertainty, threshold])
 
   const handleClearCurrent = () => {
     setPendingInteraction(null)
+    setSubmitMessage(null)
   }
 
   const handleClearAll = () => {
     setPendingInteraction(null)
     setInteractionRecords([])
+    setSubmitMessage(null)
   }
 
   const handleCaseSelect = async (caseItem: CaseListItem) => {
@@ -193,6 +249,8 @@ function WorkspacePage() {
       return
     }
     setCurrentCaseId(caseItem.case_id)
+    setPendingInteraction(null)
+    setSubmitMessage(null)
     try {
       setLoading(true)
       setError(null)
@@ -206,6 +264,62 @@ function WorkspacePage() {
       setError(err instanceof Error ? err.message : '加载失败')
       setLoading(false)
     }
+  }
+
+  const handleAnchorPick = (anchor: SpatialAnchor) => {
+    if (interactionMode !== 'click') {
+      return
+    }
+    setSubmitMessage(null)
+    setPendingInteraction({
+      caseId,
+      resultVersion,
+      semanticMode,
+      interactionMode: 'click',
+      anchor,
+    })
+  }
+
+  const pendingAnchor = pendingInteraction?.anchor
+  const pendingAnchorWorldPoint = pendingAnchor?.worldPoint
+    ? pendingAnchor.worldPoint.map((value) => value.toFixed(3)).join(', ')
+    : '-'
+  const pendingAnchorUncertainty =
+    typeof pendingAnchor?.uncertaintyAtPoint === 'number' &&
+    Number.isFinite(pendingAnchor.uncertaintyAtPoint)
+      ? pendingAnchor.uncertaintyAtPoint.toFixed(4)
+      : '-'
+  const pendingAnchorRadius =
+    typeof pendingAnchor?.radius === 'number' ? pendingAnchor.radius.toFixed(1) : '-'
+
+  const handleRadiusChange = (nextRadius: number) => {
+    setPendingInteraction((prev) => {
+      if (!prev?.anchor) {
+        return prev
+      }
+      return {
+        ...prev,
+        anchor: {
+          ...prev.anchor,
+          radius: nextRadius,
+        },
+      }
+    })
+  }
+
+  const handleSubmitAnchor = () => {
+    if (!pendingAnchor) {
+      return
+    }
+    const payload = {
+      caseId,
+      resultVersion,
+      interactionMode: 'click' as const,
+      semanticMode,
+      anchor: pendingAnchor,
+    }
+    console.log('[Click v1.1] Submit Anchor payload', payload)
+    setSubmitMessage('Anchor payload logged locally (no backend submit in v1.1).')
   }
 
   return (
@@ -239,7 +353,9 @@ function WorkspacePage() {
         <DisplayControlPanel
           colorMode={colorMode}
           hasUncertainty={hasUncertainty}
+          threshold={threshold}
           onColorModeChange={setColorMode}
+          onThresholdChange={setThreshold}
           loading={loading}
           error={error}
         />
@@ -336,6 +452,49 @@ function WorkspacePage() {
               <span>{pendingInteraction?.anchor ? 'Yes' : 'None'}</span>
             </div>
             <div className="main-context__row">
+              <span>Anchor ready</span>
+              <strong>{pendingAnchor ? 'Yes' : 'No'}</strong>
+            </div>
+            <div className="main-context__row">
+              <span>World point</span>
+              <span>{pendingAnchorWorldPoint}</span>
+            </div>
+            <div className="main-context__row">
+              <span>Nearest point index</span>
+              <span>{pendingAnchor?.nearestPointIndex ?? '-'}</span>
+            </div>
+            <div className="main-context__row">
+              <span>Uncertainty at point</span>
+              <span>{pendingAnchorUncertainty}</span>
+            </div>
+            <div className="main-context__row">
+              <span>Radius</span>
+              <span>{pendingAnchorRadius}</span>
+            </div>
+            <div className="main-context__row">
+              <span>Radius control</span>
+              <span>{pendingAnchor ? pendingAnchorRadius : '-'}</span>
+            </div>
+            <input
+              type="range"
+              min={0.5}
+              max={5}
+              step={0.1}
+              value={pendingAnchor?.radius ?? 1.5}
+              onChange={(event) => handleRadiusChange(Number(event.target.value))}
+              disabled={!pendingAnchor}
+              aria-label="Anchor radius"
+            />
+            <button
+              type="button"
+              onClick={handleSubmitAnchor}
+              disabled={!pendingAnchor}
+              title={!pendingAnchor ? 'Pick an anchor point first' : 'Submit current anchor'}
+            >
+              Submit Anchor
+            </button>
+            <p>{submitMessage ?? 'Click picks a point; Submit Anchor is the submit action.'}</p>
+            <div className="main-context__row">
               <span>Records count</span>
               <span>{interactionRecords.length}</span>
             </div>
@@ -350,6 +509,10 @@ function WorkspacePage() {
             count={pointCloud.count}
             uncertainty={pointCloud.uncertainty}
             colorMode={colorMode}
+            threshold={threshold}
+            interactionMode={interactionMode}
+            selectedAnchor={pendingInteraction?.anchor ?? null}
+            onAnchorPick={handleAnchorPick}
             caseId={caseId}
             totalCasesCount={totalCasesCount}
             workspaceRenderCount={renderCount}
@@ -383,6 +546,9 @@ function WorkspacePage() {
           maxUncertainty={pointCloud?.uncertaintyMax ?? null}
           meanUncertainty={pointCloud?.uncertaintyMean ?? null}
           currentColorMode={currentColorModeLabel}
+          threshold={threshold}
+          highRiskPointCount={highRiskStats.count}
+          highRiskRatio={highRiskStats.ratio}
           loading={loading}
           error={error}
         />

@@ -1,15 +1,17 @@
 /**
  * Display Controls
  *
- * 当前阶段仅做 UI 收口与状态占位：
- * - 不实现 uncertainty heatmap
- * - 不实现 threshold 逻辑
+ * 当前阶段负责：
+ * - 颜色模式切换
+ * - uncertainty threshold 调节
  */
 
 type DisplayControlPanelProps = {
   colorMode: 'geometry' | 'uncertainty'
   hasUncertainty: boolean
+  threshold: number
   onColorModeChange: (mode: 'geometry' | 'uncertainty') => void
+  onThresholdChange: (value: number) => void
   loading?: boolean
   error?: string | null
 }
@@ -17,7 +19,9 @@ type DisplayControlPanelProps = {
 function DisplayControlPanel({
   colorMode,
   hasUncertainty,
+  threshold,
   onColorModeChange,
+  onThresholdChange,
   loading,
   error,
 }: DisplayControlPanelProps) {
@@ -65,11 +69,17 @@ function DisplayControlPanel({
       </div>
       <div className="control-group">
         <p className="control-group__title">Threshold</p>
-        <div className="control-group__options">
-          <button type="button" disabled title="Not implemented yet">
-            Set Threshold
-          </button>
-        </div>
+        <p className="control-group__title">Current: {threshold.toFixed(2)}</p>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={threshold}
+          onChange={(event) => onThresholdChange(Number(event.target.value))}
+          disabled={!hasUncertainty}
+          aria-label="Uncertainty threshold"
+        />
       </div>
     </section>
   )
