@@ -1,7 +1,28 @@
-// 工作台页面
-import { useEffect, useRef, useState } from 'react'
-import type { CaseListItem, CompletedCaseMeta, ToothMeta } from '../../types/case'
+/**
+ * 工作台页面
+ *
+ * ## 交互层状态设计说明（v0.2 结构固定）
+ *
+ * 当前交互状态正在从简单字符串状态逐步过渡到协议化结构：
+ *
+ * - interactionMode / semanticMode：UI 层模式选择，已对齐协议定义
+ * - pendingInteraction：正在构建中的交互（当前阶段始终为 null，为 future anchor 预留）
+ * - interactionRecords：已完成的交互记录（当前阶段始终为空数组）
+ * - resultVersion：当前结果版本标识（当前阶段为固定值 "v1"）
+ *
+ * 当前阶段不实现真实 click / stroke picking，不实现后端提交。
+ * 未来接入 picking 后，交互流程为：
+ *   用户操作 → 生成 SpatialAnchor → 填入 PendingInteraction → 确认后转为 InteractionRecord
+ */
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { CaseListItem, CompletedCaseMeta } from '../../types/case'
 import type { PointCloudData } from '../../types/pointcloud'
+import type {
+  InteractionMode,
+  SemanticMode,
+  InteractionRecord,
+  PendingInteraction,
+} from '../../types/interaction'
 import { loadCases } from '../../services/loadCases'
 import { loadCaseMeta } from '../../services/loadCaseMeta'
 import { loadAsciiPly } from '../../services/loadAsciiPly'
@@ -11,10 +32,10 @@ import PointCloudViewer, {
 } from '../../components/viewer/PointCloudViewer'
 import {
   CaseSummaryPanel,
+  DisplayControlPanel,
   FeedbackSummaryPanel,
   InteractionControlPanel,
-  ToothDetailPanel,
-  ToothListPanel,
+  UncertaintySummaryPanel,
   ViewerDebugPanel,
 } from '../../components/panels'
 
@@ -29,14 +50,26 @@ function WorkspacePage() {
   const [currentCaseId, setCurrentCaseId] = useState<string | null>(null)
   const [currentMeta, setCurrentMeta] = useState<CompletedCaseMeta | null>(null)
   const [pointCloud, setPointCloud] = useState<PointCloudData | null>(null)
-  const [currentToothId, setCurrentToothId] = useState<string | null>(null)
-  const [interactionMode, setInteractionMode] = useState<'click' | 'stroke'>(
-    'click',
-  )
-  const [semanticMode, setSemanticMode] = useState<'expand' | 'shrink' | 'refine'>(
-    'expand',
-  )
-  const [interactionRecords, setInteractionRecords] = useState<string[]>([])
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>('click')
+  const [semanticMode, setSemanticMode] = useState<SemanticMode>('expand_boundary')
+
+  // Display Controls（当前阶段仅做 UI 收口，不驱动 heatmap）
+  const [colorMode, setColorMode] = useState<'geometry' | 'uncertainty'>('geometry')
+
+  // 当前结果版本标识（当前阶段固定为 "v1"，未来由后端每轮 refinement 更新）
+  const [resultVersion] = useState<string>('v1')
+
+  /**
+   * 正在构建中的交互（当前阶段始终为 null）
+   * 未来接入 picking 后：用户操作 → 生成 anchor → 填入此状态 → 确认后转为 InteractionRecord
+   */
+  const [pendingInteraction, setPendingInteraction] =
+    useState<PendingInteraction | null>(null)
+
+  // 已完成的交互记录（当前阶段始终为空数组，未来由用户确认提交后追加）
+  const [interactionRecords, setInteractionRecords] = useState<
+    InteractionRecord[]
+  >([])
   // 仅用于验证 onBounds 是否触发父组件重渲染
   const [, setViewerBounds] = useState<PointCloudBounds | null>(null)
   const [loading, setLoading] = useState(true)
@@ -130,30 +163,28 @@ function WorkspacePage() {
   const historyCount = currentMeta?.history.length ?? undefined
   const caseId = currentMeta?.case_id ?? currentCaseId ?? '-'
   const totalCasesCount = cases.length
-  const teeth = currentMeta?.teeth ?? []
-  const selectedTooth =
-    teeth.find((tooth) => tooth.tooth_id === currentToothId) ?? null
+
+  const metaScalarFields = currentMeta?.scalar_fields ?? []
+  const hasUncertainty = Boolean(
+    pointCloud?.uncertainty ||
+      currentMeta?.has_uncertainty ||
+      metaScalarFields.includes('uncertainty'),
+  )
 
   useEffect(() => {
-    if (teeth.length === 0) {
-      setCurrentToothId(null)
-      return
+    if (!hasUncertainty && colorMode === 'uncertainty') {
+      setColorMode('geometry')
     }
-    const hasSelected = teeth.some((tooth) => tooth.tooth_id === currentToothId)
-    if (!hasSelected) {
-      setCurrentToothId(teeth[0].tooth_id)
-    }
-  }, [teeth, currentToothId])
+  }, [hasUncertainty, colorMode])
 
-  const handleToothSelect = (toothId: string) => {
-    setCurrentToothId(toothId)
-  }
+  const currentColorModeLabel = useMemo(() => colorMode, [colorMode])
 
   const handleClearCurrent = () => {
-    setInteractionRecords([])
+    setPendingInteraction(null)
   }
 
   const handleClearAll = () => {
+    setPendingInteraction(null)
     setInteractionRecords([])
   }
 
@@ -183,38 +214,32 @@ function WorkspacePage() {
         <h2>Control Panel</h2>
         {loading && <p>Loading...</p>}
         {error && <p>{error}</p>}
-        {cases.length > 0 && (
-          <div>
-            <p>Cases:</p>
-            <div style={{ display: 'grid', gap: 6 }}>
+        <section className="panel-section">
+          <h3>Cases</h3>
+          {cases.length === 0 ? (
+            <p>No cases loaded.</p>
+          ) : (
+            <div className="control-group__options">
               {cases.map((item) => {
                 const active = item.case_id === currentCaseId
                 return (
                   <button
                     key={item.case_id}
                     type="button"
+                    className={active ? 'is-active' : ''}
                     onClick={() => handleCaseSelect(item)}
-                    style={{
-                      textAlign: 'left',
-                      padding: '6px 8px',
-                      borderRadius: 6,
-                      border: '1px solid #e5e7eb',
-                      background: active ? '#e0f2fe' : '#ffffff',
-                      color: '#111827',
-                      cursor: 'pointer',
-                    }}
                   >
                     {item.name || item.case_id}
                   </button>
                 )
               })}
             </div>
-          </div>
-        )}
-        <ToothListPanel
-          teeth={teeth as ToothMeta[]}
-          selectedToothId={currentToothId}
-          onSelect={handleToothSelect}
+          )}
+        </section>
+        <DisplayControlPanel
+          colorMode={colorMode}
+          hasUncertainty={hasUncertainty}
+          onColorModeChange={setColorMode}
           loading={loading}
           error={error}
         />
@@ -228,14 +253,13 @@ function WorkspacePage() {
           loading={loading}
           error={error}
         />
-        {!loading && !error && (
-          <div>
-            <p>Case ID: {currentMeta?.case_id ?? '-'}</p>
-            <p>Name: {currentMeta?.name ?? '-'}</p>
-            <p>Type: {currentMeta?.type ?? '-'}</p>
-            <p>Description: {currentMeta?.description ?? '-'}</p>
-          </div>
-        )}
+        <section className="panel-section">
+          <h3>Case Info</h3>
+          <p>Case ID: {currentMeta?.case_id ?? currentCaseId ?? '-'}</p>
+          <p>Name: {currentMeta?.name ?? '-'}</p>
+          <p>Type: {currentMeta?.type ?? '-'}</p>
+          <p>Description: {currentMeta?.description ?? '-'}</p>
+        </section>
       </aside>
       <main ref={mainRef} className="workspace__main">
         <h2>Main View</h2>
@@ -271,57 +295,51 @@ function WorkspacePage() {
             Top View
           </button>
         </div>
-        <div className="main-view__tooth-summary">
-          <div className="main-view__tooth-summary-title">Selected tooth (placeholder)</div>
-          {loading || error ? (
-            <p className="main-view__tooth-summary-muted">
-              {loading ? 'Loading...' : error}
-            </p>
-          ) : teeth.length === 0 ? (
-            <p className="main-view__tooth-summary-muted">No teeth in this case.</p>
-          ) : !selectedTooth ? (
-            <p className="main-view__tooth-summary-muted">No tooth selected.</p>
-          ) : (
-            <>
-              <div className="main-view__tooth-summary-row">
-                <span>Tooth ID</span>
-                <strong>{selectedTooth.tooth_id}</strong>
-              </div>
-              <div className="main-view__tooth-summary-row">
-                <span>Name</span>
-                <span>{selectedTooth.name ?? '-'}</span>
-              </div>
-              <div className="main-view__tooth-summary-row">
-                <span>Status</span>
-                <span>{selectedTooth.status ?? '-'}</span>
-              </div>
-              <div className="main-view__tooth-summary-row">
-                <span>Region indices</span>
-                <span>{selectedTooth.region_indices?.length ?? 0}</span>
-              </div>
-            </>
-          )}
-          <p className="main-view__tooth-summary-note">
-            Tooth-level link is placeholder; real per-tooth highlight will replace this.
-          </p>
-        </div>
-        <div className="main-view__interaction-summary">
-          <div className="main-view__tooth-summary-title">Interaction (placeholder)</div>
-          <div className="main-view__tooth-summary-row">
-            <span>Interaction mode</span>
-            <strong>{interactionMode}</strong>
-          </div>
-          <div className="main-view__tooth-summary-row">
-            <span>Semantic mode</span>
-            <span>{semanticMode}</span>
-          </div>
-          <div className="main-view__tooth-summary-row">
-            <span>Records</span>
-            <span>{interactionRecords.length}</span>
-          </div>
-          <p className="main-view__tooth-summary-note">
-            Interaction layer is placeholder only — no picking or stroke capture yet.
-          </p>
+        <div className="main-context">
+          <section className="main-context__card">
+            <h3 className="main-context__title">Result Context</h3>
+            <div className="main-context__row">
+              <span>Result version</span>
+              <strong>{resultVersion}</strong>
+            </div>
+            <div className="main-context__row">
+              <span>Uncertainty available</span>
+              <strong>{hasUncertainty ? 'Yes' : 'No'}</strong>
+            </div>
+            <div className="main-context__row">
+              <span>Current color mode</span>
+              <strong>{currentColorModeLabel}</strong>
+            </div>
+            <div className="main-context__row">
+              <span>Scalar fields</span>
+              <span>
+                {metaScalarFields.length > 0
+                  ? metaScalarFields.join(', ')
+                  : pointCloud?.uncertainty
+                    ? 'uncertainty'
+                    : '-'}
+              </span>
+            </div>
+          </section>
+          <section className="main-context__card">
+            <h3 className="main-context__title">Interaction Context</h3>
+            <div className="main-context__row">
+              <span>Interaction mode</span>
+              <strong>{interactionMode}</strong>
+            </div>
+            <div className="main-context__row">
+              <span>Semantic mode</span>
+              <span>{semanticMode}</span>
+            </div>
+            <div className="main-context__row">
+              <span>Pending anchor</span>
+              <span>{pendingInteraction?.anchor ? 'Yes' : 'None'}</span>
+            </div>
+            <div className="main-context__row">
+              <span>Records count</span>
+              <span>{interactionRecords.length}</span>
+            </div>
+          </section>
         </div>
         {loading && <p>Loading...</p>}
         {error && <p>{error}</p>}
@@ -330,14 +348,14 @@ function WorkspacePage() {
             ref={viewerRef}
             points={pointCloud.points}
             count={pointCloud.count}
+            uncertainty={pointCloud.uncertainty}
+            colorMode={colorMode}
             caseId={caseId}
             totalCasesCount={totalCasesCount}
             workspaceRenderCount={renderCount}
             onBounds={setViewerBounds}
             workspaceHeight={layoutInfo.workspaceHeight}
             mainHeight={layoutInfo.mainHeight}
-            selectedToothId={currentToothId ?? undefined}
-            highlightMode={selectedTooth ? 'placeholder' : 'none'}
           />
         )}
         {!loading && !error && !pointCloud && (
@@ -359,16 +377,20 @@ function WorkspacePage() {
           loading={loading}
           error={error}
         />
+        <UncertaintySummaryPanel
+          hasUncertainty={hasUncertainty}
+          minUncertainty={pointCloud?.uncertaintyMin ?? null}
+          maxUncertainty={pointCloud?.uncertaintyMax ?? null}
+          meanUncertainty={pointCloud?.uncertaintyMean ?? null}
+          currentColorMode={currentColorModeLabel}
+          loading={loading}
+          error={error}
+        />
         <FeedbackSummaryPanel
           plausibility={feedback?.plausibility_score ?? null}
           coverage={feedback?.coverage_score ?? null}
           risk={feedback?.risk_summary ?? null}
           historyCount={historyCount}
-          loading={loading}
-          error={error}
-        />
-        <ToothDetailPanel
-          tooth={selectedTooth}
           loading={loading}
           error={error}
         />

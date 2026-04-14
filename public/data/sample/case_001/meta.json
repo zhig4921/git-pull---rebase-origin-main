@@ -3,10 +3,12 @@
   "case_id": "case_001",
   "name": "Sample Case 001",
   "type": "completed_full_mouth",
-  "completed_file": "/data/sample/case_001/completed.ply",
+  "completed_file": "/data/sample/case_001/completed_uncertainty.ply",
   "description": "Full-mouth completed point cloud.",
   "source": "sample",
   "point_count": 0,
+  "has_uncertainty": true,
+  "scalar_fields": ["uncertainty"],
   "teeth": [
     {
       "tooth_id": "T11",

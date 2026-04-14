@@ -1,9 +1,16 @@
-// 交互控制面板
+/**
+ * 交互控制面板
+ *
+ * 所有模式类型均从 types/interaction.ts 导入，确保与协议定义一致。
+ * 当前阶段仅做 UI 模式选择，不产生真实 SpatialAnchor。
+ */
+import type { InteractionMode, SemanticMode } from '../../types/interaction'
+
 type InteractionControlPanelProps = {
-  interactionMode: 'click' | 'stroke'
-  semanticMode: 'expand' | 'shrink' | 'refine'
-  onInteractionModeChange: (mode: 'click' | 'stroke') => void
-  onSemanticModeChange: (mode: 'expand' | 'shrink' | 'refine') => void
+  interactionMode: InteractionMode
+  semanticMode: SemanticMode
+  onInteractionModeChange: (mode: InteractionMode) => void
+  onSemanticModeChange: (mode: SemanticMode) => void
   onClearCurrent: () => void
   onClearAll: () => void
   loading?: boolean
@@ -65,22 +72,22 @@ function InteractionControlPanel({
         <div className="control-group__options">
           <button
             type="button"
-            className={semanticMode === 'expand' ? 'is-active' : ''}
-            onClick={() => onSemanticModeChange('expand')}
+            className={semanticMode === 'expand_boundary' ? 'is-active' : ''}
+            onClick={() => onSemanticModeChange('expand_boundary')}
           >
             Expand Boundary
           </button>
           <button
             type="button"
-            className={semanticMode === 'shrink' ? 'is-active' : ''}
-            onClick={() => onSemanticModeChange('shrink')}
+            className={semanticMode === 'shrink_boundary' ? 'is-active' : ''}
+            onClick={() => onSemanticModeChange('shrink_boundary')}
           >
             Shrink Boundary
           </button>
           <button
             type="button"
-            className={semanticMode === 'refine' ? 'is-active' : ''}
-            onClick={() => onSemanticModeChange('refine')}
+            className={semanticMode === 'refine_region' ? 'is-active' : ''}
+            onClick={() => onSemanticModeChange('refine_region')}
           >
             Refine Region
           </button>

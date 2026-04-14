@@ -40,16 +40,14 @@ export type PointCloudBounds = {
 type PointCloudViewerProps = {
   points: Float32Array
   count: number
+  uncertainty?: Float32Array
+  colorMode?: 'geometry' | 'uncertainty'
   onBounds?: (bounds: PointCloudBounds) => void
   caseId?: string
   totalCasesCount?: number
   workspaceRenderCount?: number
   workspaceHeight?: number
   mainHeight?: number
-  /** 预留：当前选中的牙位 ID，未来用于分牙高亮 */
-  selectedToothId?: string
-  /** 预留：高亮模式；当前仅占位，不改变点云 */
-  highlightMode?: 'none' | 'placeholder'
 }
 
 export type PointCloudViewerHandle = {
@@ -110,14 +108,14 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
     {
   points,
   count,
+  uncertainty,
+  colorMode = 'geometry',
   onBounds,
   caseId,
   totalCasesCount,
   workspaceRenderCount,
   workspaceHeight,
   mainHeight,
-  selectedToothId,
-  highlightMode = 'none',
     }: PointCloudViewerProps,
     ref,
   ) {
@@ -205,6 +203,162 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
     }
     return shifted
   }, [basePositions, bounds.center.x, bounds.center.y, bounds.center.z])
+
+  const positionsCount = Math.floor(centeredPositions.length / 3)
+
+  const effectiveColorMode =
+    colorMode === 'uncertainty' &&
+    uncertainty &&
+    positionsCount > 0 &&
+    uncertainty.length >= positionsCount
+      ? 'uncertainty'
+      : 'geometry'
+
+  const uncertaintyStats = useMemo(() => {
+    if (effectiveColorMode !== 'uncertainty' || !uncertainty) {
+      return null
+    }
+
+    let rawMin = Number.POSITIVE_INFINITY
+    let rawMax = Number.NEGATIVE_INFINITY
+    const values: number[] = []
+    for (let i = 0; i < count; i += 1) {
+      const value = uncertainty[i]
+      if (!Number.isFinite(value)) continue
+      rawMin = Math.min(rawMin, value)
+      rawMax = Math.max(rawMax, value)
+      values.push(value)
+    }
+
+    if (values.length === 0) {
+      return {
+        rawMin: 0,
+        rawMax: 0,
+        clipMin: 0,
+        clipMax: 0,
+        p05: 0,
+        p95: 0,
+      }
+    }
+
+    values.sort((a, b) => a - b)
+    const p = (percent: number) => {
+      const idx = Math.min(
+        values.length - 1,
+        Math.max(0, Math.floor((values.length - 1) * percent)),
+      )
+      return values[idx]
+    }
+
+    const p05 = p(0.05)
+    const p95 = p(0.95)
+    const clipMin = Number.isFinite(p05) ? p05 : values[0]
+    const clipMax = Number.isFinite(p95) ? p95 : values[values.length - 1]
+
+    return {
+      rawMin: Number.isFinite(rawMin) ? rawMin : clipMin,
+      rawMax: Number.isFinite(rawMax) ? rawMax : clipMax,
+      clipMin,
+      clipMax,
+      p05,
+      p95,
+    }
+  }, [count, effectiveColorMode, uncertainty])
+
+  const perPointColors = useMemo(() => {
+    if (effectiveColorMode !== 'uncertainty' || !uncertainty || !uncertaintyStats) {
+      return null
+    }
+
+    const { clipMin, clipMax } = uncertaintyStats
+    const denom = clipMax - clipMin
+    const colors = new Float32Array(positionsCount * 3)
+
+    const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+    const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+
+    // Fixed 5-anchor colormap (low -> high):
+    // '#60a5fa' -> '#22d3ee' -> '#fde047' -> '#fb923c' -> '#ef4444'
+    const anchors = [
+      { t: 0.0, r: 0x60 / 255, g: 0xa5 / 255, b: 0xfa / 255 },
+      { t: 0.25, r: 0x22 / 255, g: 0xd3 / 255, b: 0xee / 255 },
+      { t: 0.5, r: 0xfd / 255, g: 0xe0 / 255, b: 0x47 / 255 },
+      { t: 0.75, r: 0xfb / 255, g: 0x92 / 255, b: 0x3c / 255 },
+      { t: 1.0, r: 0xef / 255, g: 0x44 / 255, b: 0x44 / 255 },
+    ]
+
+    const sampleColor = (t: number) => {
+      const u = clamp01(t)
+      const last = anchors.length - 1
+      for (let i = 0; i < last; i += 1) {
+        const a = anchors[i]
+        const b = anchors[i + 1]
+        if (u >= a.t && u <= b.t) {
+          const span = b.t - a.t || 1
+          const s = (u - a.t) / span
+          return {
+            r: lerp(a.r, b.r, s),
+            g: lerp(a.g, b.g, s),
+            b: lerp(a.b, b.b, s),
+          }
+        }
+      }
+      return anchors[last]
+    }
+
+    for (let i = 0; i < positionsCount; i += 1) {
+      const value = uncertainty[i]
+      // Fixed normalization:
+      // t = clamp((u - p05) / (p95 - p05), 0, 1)
+      const t =
+        denom > 1e-12 && Number.isFinite(value) ? (value - clipMin) / denom : 0
+      // Fixed shaping:
+      // t2 = Math.pow(t, 0.85)
+      const t2 = Math.pow(clamp01(t), 0.85)
+      const c = sampleColor(t2)
+
+      const base = i * 3
+      colors[base] = c.r
+      colors[base + 1] = c.g
+      colors[base + 2] = c.b
+    }
+
+    return colors
+  }, [count, effectiveColorMode, positionsCount, uncertainty, uncertaintyStats])
+
+  // In `frameloop="demand"` mode, ensure we draw at least one frame after switching
+  // color mode or re-generating per-point colors, otherwise the canvas can appear
+  // "stuck" on the previous render.
+  useEffect(() => {
+    invalidateRef.current?.()
+  }, [effectiveColorMode, perPointColors])
+
+  const pointAppearance = useMemo(() => {
+    if (effectiveColorMode === 'uncertainty') {
+      return {
+        size: 2.2,
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.88,
+      }
+    }
+    return {
+      size: 2.2,
+      color: '#7dd3fc',
+      transparent: false,
+      opacity: 1,
+    }
+  }, [effectiveColorMode])
+
+  const backgroundColor = useMemo(() => {
+    if (effectiveColorMode === 'uncertainty') {
+      return '#05070b'
+    }
+    return '#05070b'
+  }, [effectiveColorMode])
+
+  const vertexColorsEnabled =
+    effectiveColorMode === 'uncertainty' && Boolean(perPointColors)
 
   const axisSize = bounds.maxDimension * 0.6
   const stableCameraDistanceRef = useRef<number | null>(null)
@@ -337,6 +491,7 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
     { label: 'Total cases', value: totalCasesCount ?? 0 },
     // 点数量：确认点云是否加载完整
     { label: 'Point count', value: count },
+    { label: 'Positions count', value: positionsCount },
     // BBox 尺寸：判断点云整体尺度
     {
       label: 'BBox size',
@@ -393,12 +548,34 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
     { label: 'Diagnostic mode', value: DIAGNOSTIC_MODE ? 'On' : 'Off' },
     // 帧循环模式：观察是否持续渲染
     { label: 'Frameloop', value: frameloopMode },
-    // 预留：选中牙位（未来由分牙结果驱动高亮）
-    { label: 'Selected tooth (viewer)', value: selectedToothId ?? '-' },
-    // 预留：高亮模式（placeholder 表示仅占位，无真实着色）
-    { label: 'Highlight mode', value: highlightMode },
-    // 说明：牙位联动仍为占位，未来将替换为真实分牙高亮
-    { label: 'Tooth highlight', value: 'placeholder (no mesh change)' },
+    { label: 'Requested color mode', value: colorMode },
+    { label: 'Effective color mode', value: effectiveColorMode },
+    { label: 'Background color', value: backgroundColor },
+    { label: 'Point color', value: pointAppearance.color },
+    { label: 'Point size', value: pointAppearance.size },
+    { label: 'Point transparent', value: pointAppearance.transparent ? 'Yes' : 'No' },
+    { label: 'Point opacity', value: pointAppearance.opacity },
+    { label: 'Material vertexColors', value: vertexColorsEnabled ? 'On' : 'Off' },
+    { label: 'Has uncertainty array', value: uncertainty ? 'Yes' : 'No' },
+    { label: 'Uncertainty length', value: uncertainty?.length ?? 0 },
+    { label: 'Has per-point colors', value: perPointColors ? 'Yes' : 'No' },
+    { label: 'Color attribute length', value: perPointColors?.length ?? 0 },
+    {
+      label: 'Color attribute count',
+      value: perPointColors ? Math.floor(perPointColors.length / 3) : 0,
+    },
+    {
+      label: 'Uncertainty clip',
+      value: uncertaintyStats
+        ? `${uncertaintyStats.clipMin.toFixed(4)} → ${uncertaintyStats.clipMax.toFixed(4)} (p05/p95)`
+        : '-',
+    },
+    {
+      label: 'Color[0]',
+      value: perPointColors
+        ? `${perPointColors[0].toFixed(3)}, ${perPointColors[1].toFixed(3)}, ${perPointColors[2].toFixed(3)}`
+        : '-',
+    },
   ]
 
   return (
@@ -415,7 +592,7 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
         <CanvasSizeTracker onSize={setCanvasSize} />
         <CameraBinder onReady={handleCameraReady} />
         <CameraStateTracker onChange={handleCameraChange} controlsRef={controlsRef} />
-        <color attach="background" args={['#111827']} />
+        <color attach="background" args={[backgroundColor]} />
         <axesHelper args={[axisSize]} />
         <points>
           <bufferGeometry>
@@ -423,11 +600,20 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
               attach="attributes-position"
               args={[centeredPositions, 3]}
             />
+            {effectiveColorMode === 'uncertainty' && perPointColors && (
+              <bufferAttribute attach="attributes-color" args={[perPointColors, 3]} />
+            )}
           </bufferGeometry>
           <pointsMaterial
-            size={2}
+            // `vertexColors` toggling needs a shader recompile; remounting prevents a stale
+            // shader that can make geometry mode appear black after switching modes.
+            key={vertexColorsEnabled ? 'vertexColors' : 'solidColor'}
+            size={pointAppearance.size}
             sizeAttenuation={false}
-            color="#60a5fa"
+            color={pointAppearance.color}
+            vertexColors={vertexColorsEnabled}
+            transparent={pointAppearance.transparent}
+            opacity={pointAppearance.opacity}
           />
         </points>
         {ENABLE_CONTROLS && (
@@ -467,9 +653,6 @@ const PointCloudViewer = forwardRef<PointCloudViewerHandle, PointCloudViewerProp
             {field.label}: {field.value}
           </div>
         ))}
-        <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #374151' }}>
-          Tooth-level link: placeholder only — real highlight will use segmentation.
-        </div>
       </div>
     </div>
   )

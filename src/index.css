@@ -62,6 +62,57 @@ body {
   font-weight: 600;
 }
 
+/* Main View：上下文信息块（Result / Interaction） */
+.main-context {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.main-context__card {
+  padding: 8px 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 12px;
+  color: #1f2937;
+  min-width: 0;
+}
+
+.main-context__title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.main-context__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 3px;
+}
+
+.main-context__row span:first-child {
+  color: #6b7280;
+}
+
+.main-context__note {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid #f3f4f6;
+  font-size: 11px;
+  color: #9ca3af;
+  line-height: 1.4;
+}
+
+@media (max-width: 960px) {
+  .main-context {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Main View：当前选中牙位占位摘要（与 3D 联动预留，非真实高亮） */
 .main-view__tooth-summary {
   margin-bottom: 10px;
@@ -146,16 +197,19 @@ body {
 }
 
 .panel-section {
-  padding-top: 12px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
 }
 
 .panel-section:first-of-type {
-  padding-top: 0;
+  margin-top: 0;
 }
 
 .panel-section + .panel-section {
-  border-top: 1px solid #e5e7eb;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .panel-section h3 {

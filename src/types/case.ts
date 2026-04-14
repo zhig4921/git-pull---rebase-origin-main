@@ -39,6 +39,10 @@ export type CompletedCaseMeta = {
   description: string
   source: string
   point_count: number
+  /** 是否包含 uncertainty 标量（可选字段，后端/样例数据可提供） */
+  has_uncertainty?: boolean
+  /** 当前结果包含的标量字段列表（可选） */
+  scalar_fields?: string[]
   teeth: ToothMeta[]
   feedback: FeedbackMeta
   history: HistoryItem[]
